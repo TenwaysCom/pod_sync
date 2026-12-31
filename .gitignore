@@ -7,6 +7,9 @@ config.local.json
 config.local.json.*
 config.json
 *.pem
+.env
+.env.*
+!.env.example
 
 phase1a/phase1a.local.json
 phase1a/scope/odoo_scope.json
@@ -14,6 +17,10 @@ phase1a/scope/odoo_scope.json
 # Runtime/generated artifacts
 storage/pod/*
 !storage/pod/.gitkeep
+
+frontend/node_modules/
+frontend/dist/
+frontend/.vite/
 
 phase1a/out/*
 !phase1a/out/.gitkeep
