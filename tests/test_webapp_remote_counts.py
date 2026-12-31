@@ -1,6 +1,7 @@
 import json
 import tempfile
 import unittest
+from importlib import import_module
 from pathlib import Path
 import sys
 from unittest import mock
@@ -10,10 +11,21 @@ if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
 from ops import refresh_remote_counts
-from webapp.remote_counts import load_remote_count_snapshot, write_remote_count_snapshot
+from core.remote_counts import load_remote_count_snapshot, write_remote_count_snapshot
 
 
 class WebAppRemoteCountTests(unittest.TestCase):
+    def test_legacy_snapshot_helpers_match_core_when_available(self):
+        if not (PROJECT_ROOT / "webapp" / "remote_counts.py").is_file():
+            self.skipTest("legacy remote count module has been removed")
+
+        legacy = import_module("webapp.remote_counts")
+        with tempfile.TemporaryDirectory() as tmpdir:
+            path = Path(tmpdir) / "remote_counts.json"
+            payload = {"generated_at": "2026-04-27T12:00:00Z", "sources": []}
+            self.assertEqual(legacy.write_remote_count_snapshot(payload, path), path)
+            self.assertEqual(legacy.load_remote_count_snapshot(path), load_remote_count_snapshot(path))
+
     def test_load_remote_count_snapshot_returns_empty_when_missing(self):
         with tempfile.TemporaryDirectory() as tmpdir:
             snapshot = load_remote_count_snapshot(Path(tmpdir) / "missing.json")

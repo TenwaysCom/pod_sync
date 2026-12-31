@@ -1,12 +1,13 @@
 import sys
 import unittest
+from importlib import import_module
 from pathlib import Path
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-from webapp.signed_urls import (
+from core.signed_urls import (
     build_signed_storage_url,
     file_url_secret_error,
     is_valid_file_url_secret,
@@ -18,6 +19,26 @@ from webapp.signed_urls import (
 
 
 class SignedUrlTests(unittest.TestCase):
+    def test_legacy_webapp_signing_matches_core_when_available(self):
+        if not (PROJECT_ROOT / "webapp" / "signed_urls.py").is_file():
+            self.skipTest("legacy signed URL module has been removed")
+
+        legacy = import_module("webapp.signed_urls")
+        relative_path = "CMC/2024 POD/EU22114.pdf"
+        secret = "x" * 32
+        expected = build_signed_storage_url(
+            "https://pod.example.test", relative_path, secret
+        )
+
+        self.assertEqual(
+            legacy.build_signed_storage_url(
+                "https://pod.example.test", relative_path, secret
+            ),
+            expected,
+        )
+        token = expected.rsplit("token=", 1)[1]
+        self.assertTrue(legacy.verify_storage_path_token(relative_path, token, secret))
+
     def test_build_signed_storage_url_requires_matching_path_and_secret(self):
         url = build_signed_storage_url("https://pod.example.test/", "CMC/2024 POD/EU22114.pdf", "secret")
 
