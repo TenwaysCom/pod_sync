@@ -1,5 +1,7 @@
 # pod_sync 项目与代码分析
 
+> **已过时（历史分析）**：文中 XML-RPC / QueryDeluxe 64/65 / `odoo_read_backends.py` 等内容已于 2026-12 移除；当前 Odoo 对接统一走平台 HTTP 接口，见 `pod_platform_api.md` 与 `README.md`。
+
 > 生成时间：2026-10-29
 > 分析基线：`main` 分支 `0f79cd4`（"添加日期过滤功能"）
 > 说明：本文合并了项目结构分析，并重点补充「推送 Odoo 时如何填写 `stock.tracking`」的完整逻辑。

@@ -4,17 +4,18 @@ import tempfile
 import unittest
 from datetime import datetime, timezone
 from pathlib import Path
+from unittest import mock
 
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-from webapp import odoo_reconcile_cache
+from odoo import reconcile_cache as odoo_reconcile_cache
 
 
-class FakeModels:
-    """Small in-memory XML-RPC model proxy with domain and page handling."""
+class FakeHttpQueries:
+    """In-memory stand-in for the five QueryDeluxe HTTP queries."""
 
     def __init__(self):
         self.carriers = [
@@ -28,54 +29,54 @@ class FakeModels:
             {"id": 2, "code": "incoming"},
         ]
         self.pickings = [
-            self._picking(101, "EMTC/OUT/001", 24, "EMTC", 1, "EMTC-001"),
-            self._picking(102, "CMC/OUT/001", 25, "CMC", 1, "CMC-001"),
-            self._picking(103, "WDB2B/OUT/01391", 26, "Westerman", 1, "WEST-001"),
-            self._picking(104, "OTHER/OUT/001", 99, "Other", 1, "OTHER-001"),
-            self._picking(105, "CMC/IN/001", 25, "CMC", 2, "CMC-IN-001"),
+            self._picking(101, "EMTC/OUT/001", 24, 1, "EMTC-001"),
+            self._picking(102, "CMC/OUT/001", 25, 1, "CMC-001"),
+            self._picking(103, "WDB2B/OUT/01391", 26, 1, "WEST-001"),
+            self._picking(104, "OTHER/OUT/001", 99, 1, "OTHER-001"),
+            self._picking(105, "CMC/IN/001", 25, 2, "CMC-IN-001"),
         ]
         self.tracking = [
             {
                 "id": 201,
                 "tracking_number": "EMTC-001",
+                "picking_id": 101,
                 "pod_link": "https://pod.test/emtc.pdf",
                 "pod_time": "2026-07-17 08:00:00",
                 "pod_state": "pod",
                 "api_state": "completed",
-                "picking_id": [101, "EMTC/OUT/001"],
                 "write_date": "2026-07-17 09:00:00",
             },
             {
                 "id": 202,
                 "tracking_number": "WEST-001",
+                "picking_id": 103,
                 "pod_link": "https://pod.test/westerman.pdf",
                 "pod_time": "2026-07-17 08:00:00",
                 "pod_state": "pod",
                 "api_state": "completed",
-                "picking_id": [103, "WDB2B/OUT/01391"],
                 "write_date": "2026-07-17 09:00:00",
             },
             {
                 "id": 203,
                 "tracking_number": "CMC-001",
-                "pod_link": False,
-                "pod_time": False,
+                "picking_id": 102,
+                "pod_link": "",
+                "pod_time": "",
                 "pod_state": "new",
                 "api_state": "new",
-                "picking_id": [102, "CMC/OUT/001"],
                 "write_date": "2026-07-17 09:00:00",
             },
         ]
-        self.fail_model = None
+        self.fail_query = None
         self.calls = []
 
     @staticmethod
-    def _picking(record_id, name, carrier_id, carrier_name, picking_type_id, tracking):
+    def _picking(record_id, name, carrier_id, picking_type_id, tracking):
         return {
             "id": record_id,
             "name": name,
-            "carrier_id": [carrier_id, carrier_name],
-            "picking_type_id": [picking_type_id, "Delivery Orders"],
+            "carrier_id": carrier_id,
+            "picking_type_id": picking_type_id,
             "state": "done",
             "carrier_tracking_ref": tracking,
             "x_studio_pod_link": False,
@@ -85,102 +86,144 @@ class FakeModels:
             "write_date": "2026-07-17 09:00:00",
         }
 
-    def move_emtc_out_of_scope_and_clear_pod(self):
-        emtc = next(row for row in self.pickings if row["id"] == 101)
-        emtc["carrier_id"] = [99, "Other"]
-        emtc["write_date"] = "2026-07-17 10:05:00"
+    def _carrier_by_id(self):
+        return {row["id"]: row for row in self.carriers}
 
-        tracking = next(row for row in self.tracking if row["id"] == 201)
-        tracking["pod_link"] = False
-        tracking["write_date"] = "2026-07-17 10:05:00"
+    def _target_types(self, full_cfg):
+        return set(odoo_reconcile_cache.resolve_source_delivery_types(full_cfg).values())
 
-    @staticmethod
-    def _many2one_id(value):
-        if isinstance(value, (list, tuple)):
-            return value[0] if value else False
-        return value
+    def _outgoing_type_ids(self):
+        return {row["id"] for row in self.picking_types if row.get("code") == "outgoing"}
 
-    def _field_value(self, model, row, field):
-        if model == "stock.tracking" and field.startswith("picking_id."):
-            picking_id = self._many2one_id(row.get("picking_id"))
-            picking = next(
-                (item for item in self.pickings if item["id"] == picking_id),
-                None,
-            )
-            if not picking:
-                return False
-            return self._field_value(
-                "stock.picking", picking, field[len("picking_id.") :]
-            )
-        if field == "carrier_id.delivery_type":
-            carrier_id = self._many2one_id(row.get("carrier_id"))
-            carrier = next(
-                (item for item in self.carriers if item["id"] == carrier_id), None
-            )
-            return carrier.get("delivery_type") if carrier else False
-        if field == "picking_type_id.code":
-            type_id = self._many2one_id(row.get("picking_type_id"))
-            picking_type = next(
-                (item for item in self.picking_types if item["id"] == type_id), None
-            )
-            return picking_type.get("code") if picking_type else False
-        return row.get(field, False)
-
-    def _matches(self, model, row, domain):
-        for field, operator, expected in domain:
-            actual = self._field_value(model, row, field)
-            comparable = self._many2one_id(actual)
-            if operator == "=" and comparable != expected:
-                return False
-            if operator == "!=" and comparable == expected:
-                return False
-            if operator == "in" and comparable not in expected:
-                return False
-            if operator == ">" and not comparable > expected:
-                return False
-            if operator == ">=" and not comparable >= expected:
-                return False
-            if operator == "<=" and not comparable <= expected:
-                return False
+    def _in_window(self, row, write_from, write_to):
+        write_date = str(row.get("write_date") or "")
+        if write_from and write_date < write_from:
+            return False
+        if write_to and write_date > write_to:
+            return False
         return True
 
-    @staticmethod
-    def _project(row, fields):
-        return {field: row.get(field, False) for field in fields}
+    def _scoped_picking_rows(self, full_cfg):
+        carriers = self._carrier_by_id()
+        target_types = self._target_types(full_cfg)
+        outgoing_ids = self._outgoing_type_ids()
+        rows = []
+        for raw in self.pickings:
+            carrier = carriers.get(raw["carrier_id"])
+            if not carrier or carrier["delivery_type"] not in target_types:
+                continue
+            if raw["picking_type_id"] not in outgoing_ids:
+                continue
+            row = dict(raw)
+            row["carrier_name"] = carrier["name"]
+            row["delivery_type"] = carrier["delivery_type"]
+            rows.append(row)
+        return rows
 
-    def execute_kw(self, db, uid, api_key, model, method, args, kwargs):
-        self.calls.append((model, method, args, kwargs))
-        if self.fail_model == model:
-            raise RuntimeError(f"forced {model} failure")
-        self.assert_credentials(db, uid, api_key)
-        records = {
-            "delivery.carrier": self.carriers,
-            "stock.picking.type": self.picking_types,
-            "stock.picking": self.pickings,
-            "stock.tracking": self.tracking,
-        }[model]
-        fields = kwargs.get("fields") or []
-        if method == "read":
-            wanted_ids = set(args[0])
-            return [
-                self._project(row, fields)
-                for row in records
-                if row["id"] in wanted_ids
-            ]
-        if method != "search_read":
-            raise AssertionError(f"unexpected method: {method}")
-        domain = args[0]
-        result = [row for row in records if self._matches(model, row, domain)]
-        result.sort(key=lambda row: row["id"])
-        limit = kwargs.get("limit")
-        if limit:
-            result = result[:limit]
-        return [self._project(row, fields) for row in result]
+    def fetch_carriers(self, full_cfg, *, delivery_type=""):
+        self.calls.append(("pod_carriers", delivery_type))
+        rows = list(self.carriers)
+        if delivery_type:
+            rows = [row for row in rows if row["delivery_type"] == delivery_type]
+        return rows
 
-    @staticmethod
-    def assert_credentials(db, uid, api_key):
-        if (db, uid, api_key) != ("test-db", 7, "test-key"):
-            raise AssertionError("unexpected fake Odoo credentials")
+    def fetch_outgoing_types(self, full_cfg):
+        self.calls.append(("pod_outgoing_types",))
+        return list(self.picking_types)
+
+    def fetch_scope_pickings(
+        self,
+        full_cfg,
+        *,
+        delivery_type="",
+        name="",
+        tracking="",
+        write_from="",
+        write_to="",
+    ):
+        self.calls.append(("pod_scope_pickings", write_from, write_to))
+        if self.fail_query == "pickings":
+            raise RuntimeError("forced stock.picking failure")
+        rows = []
+        for row in self._scoped_picking_rows(full_cfg):
+            if delivery_type and row["delivery_type"] != delivery_type:
+                continue
+            if name and row["name"] != name:
+                continue
+            if tracking and row["carrier_tracking_ref"] != tracking:
+                continue
+            if not self._in_window(row, write_from, write_to):
+                continue
+            rows.append(row)
+        return rows
+
+    def fetch_scope_trackings(
+        self,
+        full_cfg,
+        *,
+        delivery_type="",
+        tracking="",
+        picking_id=0,
+        has_pod="",
+        write_from="",
+        write_to="",
+    ):
+        self.calls.append(("pod_scope_trackings", write_from, write_to))
+        if self.fail_query == "trackings":
+            raise RuntimeError("forced stock.tracking failure")
+        carriers = self._carrier_by_id()
+        target_types = self._target_types(full_cfg)
+        pickings_by_id = {row["id"]: row for row in self._scoped_picking_rows(full_cfg)}
+        rows = []
+        for raw in self.tracking:
+            picking = pickings_by_id.get(raw["picking_id"])
+            if not picking:
+                continue
+            row_delivery_type = picking["delivery_type"]
+            if row_delivery_type not in target_types:
+                continue
+            if delivery_type and row_delivery_type != delivery_type:
+                continue
+            if tracking and raw["tracking_number"] != tracking:
+                continue
+            if picking_id and raw["picking_id"] != picking_id:
+                continue
+            if has_pod == "1" and not raw["pod_link"]:
+                continue
+            if has_pod == "0" and raw["pod_link"]:
+                continue
+            if not self._in_window(raw, write_from, write_to):
+                continue
+            row = dict(raw)
+            row["delivery_type"] = row_delivery_type
+            row["picking_name"] = picking["name"]
+            row["carrier_id"] = picking["carrier_id"]
+            rows.append(row)
+        # carrier lookup is intentionally resolved from the carrier table so the
+        # test fails loudly if the scope changes unexpectedly.
+        for row in rows:
+            carrier = carriers.get(row["carrier_id"])
+            if carrier is None:
+                raise AssertionError("tracking row references unknown carrier")
+        return rows
+
+    def move_emtc_out_of_scope_and_clear_pod(self):
+        emtc = next(row for row in self.pickings if row["id"] == 101)
+        emtc["carrier_id"] = 99
+        emtc["write_date"] = "2026-07-17 10:05:00"
+        tracking = next(row for row in self.tracking if row["id"] == 201)
+        tracking["pod_link"] = ""
+        tracking["write_date"] = "2026-07-17 10:05:00"
+
+    def update_cmc_pod(self):
+        picking = next(row for row in self.pickings if row["id"] == 102)
+        picking["write_date"] = "2026-07-17 10:05:00"
+        tracking = next(row for row in self.tracking if row["id"] == 203)
+        tracking["pod_link"] = "https://pod.test/cmc.pdf"
+        tracking["pod_time"] = "2026-07-17 10:05:00"
+        tracking["pod_state"] = "pod"
+        tracking["api_state"] = "completed"
+        tracking["write_date"] = "2026-07-17 10:05:00"
 
 
 class OdooReconcileCacheTests(unittest.TestCase):
@@ -188,48 +231,53 @@ class OdooReconcileCacheTests(unittest.TestCase):
     def _config():
         return {
             "odoo": {
-                "db": "test-db",
-                "uid": 7,
-                "api_key": "test-key",
+                "active": "test",
+                "environments": {
+                    "test": {
+                        "base_url": "https://odoo.test",
+                        "api_token": "token",
+                        "app_key": "key",
+                        "app_secret": "secret",
+                    }
+                },
             },
             "odoo_reconcile": {
-                "page_size": 100,
                 "incremental_overlap_seconds": 0,
                 "full_refresh_interval_hours": 168,
             },
         }
 
-    def test_read_backend_default_valid_and_invalid_values(self):
-        self.assertEqual(
-            odoo_reconcile_cache.resolve_read_backend({}),
-            "querydeluxe",
+    @staticmethod
+    def _patch_http(fake):
+        return mock.patch.multiple(
+            "odoo.platform",
+            fetch_carriers=fake.fetch_carriers,
+            fetch_outgoing_types=fake.fetch_outgoing_types,
+            fetch_scope_pickings=fake.fetch_scope_pickings,
+            fetch_scope_trackings=fake.fetch_scope_trackings,
         )
+
+    def test_source_delivery_types_default_and_validation(self):
         self.assertEqual(
-            odoo_reconcile_cache.resolve_read_backend({"odoo": {}}),
-            "querydeluxe",
+            odoo_reconcile_cache.resolve_source_delivery_types({}),
+            {"emtc": "spare", "cmc": "cmc", "westerman": "westman"},
         )
-        for configured, expected in (
-            ("querydeluxe", "querydeluxe"),
-            (" SHADOW ", "shadow"),
-            ("XMLRPC", "xmlrpc"),
-        ):
-            with self.subTest(configured=configured):
-                self.assertEqual(
-                    odoo_reconcile_cache.resolve_read_backend(
-                        {"odoo": {"read_backend": configured}}
-                    ),
-                    expected,
-                )
-        for configured in ("", "direct", None, 1):
-            with self.subTest(configured=configured):
-                with self.assertRaisesRegex(ValueError, "odoo.read_backend"):
-                    odoo_reconcile_cache.resolve_read_backend(
-                        {"odoo": {"read_backend": configured}}
-                    )
+        with self.assertRaisesRegex(ValueError, "must be an object"):
+            odoo_reconcile_cache.resolve_source_delivery_types(
+                {"odoo_reconcile": {"source_delivery_types": []}}
+            )
+        with self.assertRaisesRegex(ValueError, "cmc must not be empty"):
+            odoo_reconcile_cache.resolve_source_delivery_types(
+                {"odoo_reconcile": {"source_delivery_types": {"cmc": " "}}}
+            )
+        with self.assertRaisesRegex(ValueError, "must be unique"):
+            odoo_reconcile_cache.resolve_source_delivery_types(
+                {"odoo_reconcile": {"source_delivery_types": {"cmc": "spare"}}}
+            )
 
     def test_full_then_incremental_refresh_and_load_helpers(self):
-        fake = FakeModels()
-        with tempfile.TemporaryDirectory() as tmpdir:
+        fake = FakeHttpQueries()
+        with tempfile.TemporaryDirectory() as tmpdir, self._patch_http(fake):
             db_path = Path(tmpdir) / "reconcile.sqlite3"
             missing = odoo_reconcile_cache.cache_status(db_path=db_path)
             self.assertFalse(missing["available"])
@@ -243,7 +291,6 @@ class OdooReconcileCacheTests(unittest.TestCase):
 
             full = odoo_reconcile_cache.refresh_reconcile_cache(
                 full_cfg=self._config(),
-                models=fake,
                 force_full=True,
                 now=datetime(2026, 7, 17, 10, 0, tzinfo=timezone.utc),
                 db_path=db_path,
@@ -252,6 +299,7 @@ class OdooReconcileCacheTests(unittest.TestCase):
             self.assertEqual(full["refresh_kind"], "full")
             self.assertEqual(full["generation"], 1)
             self.assertTrue(full["cache_epoch"])
+            self.assertEqual(full["backend"], "http")
             self.assertEqual(
                 full["row_counts"],
                 {"pickings": 3, "tracking": 3, "tracking_pickings": 3},
@@ -266,9 +314,12 @@ class OdooReconcileCacheTests(unittest.TestCase):
                 ],
             )
             self.assertEqual(
-                [row["picking_name"] for row in odoo_reconcile_cache.load_cached_picking_rows(
-                    source_slug="westerman", db_path=db_path
-                )],
+                [
+                    row["picking_name"]
+                    for row in odoo_reconcile_cache.load_cached_picking_rows(
+                        source_slug="westerman", db_path=db_path
+                    )
+                ],
                 ["WDB2B/OUT/01391"],
             )
             tracking = odoo_reconcile_cache.load_cached_tracking_rows(db_path=db_path)
@@ -299,10 +350,9 @@ class OdooReconcileCacheTests(unittest.TestCase):
             self.assertEqual(status["generation"], 1)
             self.assertEqual(status["last_full_at"], "2026-07-17T10:00:00Z")
 
-            fake.move_emtc_out_of_scope_and_clear_pod()
+            fake.update_cmc_pod()
             incremental = odoo_reconcile_cache.refresh_reconcile_cache(
                 full_cfg=self._config(),
-                models=fake,
                 now=datetime(2026, 7, 17, 10, 10, tzinfo=timezone.utc),
                 db_path=db_path,
             )
@@ -310,43 +360,34 @@ class OdooReconcileCacheTests(unittest.TestCase):
             self.assertEqual(incremental["refresh_kind"], "incremental")
             self.assertEqual(incremental["generation"], 2)
             self.assertEqual(incremental["cache_epoch"], full["cache_epoch"])
+            self.assertTrue(
+                any(call[0] == "pod_scope_pickings" and call[1] for call in fake.calls)
+            )
             self.assertEqual(
                 incremental["row_counts"],
-                {"pickings": 2, "tracking": 2, "tracking_pickings": 2},
+                {"pickings": 3, "tracking": 3, "tracking_pickings": 3},
             )
-            self.assertEqual(
-                [row["picking_name"] for row in odoo_reconcile_cache.load_cached_picking_rows(
+            updated_tracking = next(
+                row
+                for row in odoo_reconcile_cache.load_cached_tracking_rows(
                     db_path=db_path
-                )],
-                ["CMC/OUT/001", "WDB2B/OUT/01391"],
+                )
+                if row["id"] == 203
             )
-            remaining_tracking = odoo_reconcile_cache.load_cached_tracking_rows(
-                db_path=db_path
-            )
-            self.assertEqual([row["id"] for row in remaining_tracking], [202])
+            self.assertEqual(updated_tracking["pod_link"], "https://pod.test/cmc.pdf")
             self.assertEqual(
                 odoo_reconcile_cache.cached_stock_tracking_picking_ids(db_path=db_path),
-                [103],
-            )
-            self.assertEqual(
-                [
-                    row["id"]
-                    for row in odoo_reconcile_cache.load_cached_push_resolution_state(
-                        db_path=db_path
-                    )["tracking"]
-                ],
-                [202, 203],
+                [101, 102, 103],
             )
             pod_state = odoo_reconcile_cache.load_cached_pod_state(db_path=db_path)
             self.assertEqual(pod_state["generation"], 2)
-            self.assertEqual(pod_state["picking_ids"], [103])
-            self.assertEqual([row["id"] for row in pod_state["rows"]], [202])
+            self.assertEqual(pod_state["picking_ids"], [101, 102, 103])
+            self.assertEqual([row["id"] for row in pod_state["rows"]], [201, 202, 203])
 
             # An older queued refresher must not move the incremental cursor
             # backwards after it eventually obtains the file lock.
             older_refresh = odoo_reconcile_cache.refresh_reconcile_cache(
                 full_cfg=self._config(),
-                models=fake,
                 now=datetime(2026, 7, 17, 10, 5, tzinfo=timezone.utc),
                 db_path=db_path,
             )
@@ -356,13 +397,59 @@ class OdooReconcileCacheTests(unittest.TestCase):
                 "2026-07-17T10:10:00Z",
             )
 
-    def test_refresh_failure_preserves_last_successful_generation_and_rows(self):
-        fake = FakeModels()
-        with tempfile.TemporaryDirectory() as tmpdir:
+    def test_full_refresh_removes_rows_that_left_scope(self):
+        fake = FakeHttpQueries()
+        with tempfile.TemporaryDirectory() as tmpdir, self._patch_http(fake):
             db_path = Path(tmpdir) / "reconcile.sqlite3"
             odoo_reconcile_cache.refresh_reconcile_cache(
                 full_cfg=self._config(),
-                models=fake,
+                force_full=True,
+                now=datetime(2026, 7, 17, 10, 0, tzinfo=timezone.utc),
+                db_path=db_path,
+            )
+            fake.move_emtc_out_of_scope_and_clear_pod()
+
+            incremental = odoo_reconcile_cache.refresh_reconcile_cache(
+                full_cfg=self._config(),
+                now=datetime(2026, 7, 17, 10, 10, tzinfo=timezone.utc),
+                db_path=db_path,
+            )
+            self.assertEqual(incremental["refresh_kind"], "incremental")
+            self.assertEqual(
+                [row["picking_name"] for row in odoo_reconcile_cache.load_cached_picking_rows(db_path=db_path)],
+                ["EMTC/OUT/001", "CMC/OUT/001", "WDB2B/OUT/01391"],
+            )
+
+            full = odoo_reconcile_cache.refresh_reconcile_cache(
+                full_cfg=self._config(),
+                force_full=True,
+                now=datetime(2026, 7, 17, 10, 20, tzinfo=timezone.utc),
+                db_path=db_path,
+            )
+            self.assertEqual(full["refresh_kind"], "full")
+            self.assertEqual(
+                [row["picking_name"] for row in odoo_reconcile_cache.load_cached_picking_rows(db_path=db_path)],
+                ["CMC/OUT/001", "WDB2B/OUT/01391"],
+            )
+            remaining_tracking = odoo_reconcile_cache.load_cached_push_resolution_state(
+                db_path=db_path
+            )["tracking"]
+            self.assertEqual([row["id"] for row in remaining_tracking], [202, 203])
+            self.assertEqual(
+                [row["id"] for row in odoo_reconcile_cache.load_cached_tracking_rows(db_path=db_path)],
+                [202],
+            )
+            self.assertEqual(
+                odoo_reconcile_cache.cached_stock_tracking_picking_ids(db_path=db_path),
+                [103],
+            )
+
+    def test_refresh_failure_preserves_last_successful_generation_and_rows(self):
+        fake = FakeHttpQueries()
+        with tempfile.TemporaryDirectory() as tmpdir, self._patch_http(fake):
+            db_path = Path(tmpdir) / "reconcile.sqlite3"
+            odoo_reconcile_cache.refresh_reconcile_cache(
+                full_cfg=self._config(),
                 force_full=True,
                 now=datetime(2026, 7, 17, 10, 0, tzinfo=timezone.utc),
                 db_path=db_path,
@@ -375,12 +462,11 @@ class OdooReconcileCacheTests(unittest.TestCase):
                 db_path=db_path
             )
 
-            fake.move_emtc_out_of_scope_and_clear_pod()
-            fake.fail_model = "stock.tracking"
+            fake.update_cmc_pod()
+            fake.fail_query = "trackings"
             with self.assertRaisesRegex(RuntimeError, "forced stock.tracking failure"):
                 odoo_reconcile_cache.refresh_reconcile_cache(
                     full_cfg=self._config(),
-                    models=fake,
                     now=datetime(2026, 7, 17, 10, 10, tzinfo=timezone.utc),
                     db_path=db_path,
                 )
@@ -398,8 +484,8 @@ class OdooReconcileCacheTests(unittest.TestCase):
             )
 
     def test_v1_cache_is_rebuilt_before_it_is_used_for_push_decisions(self):
-        fake = FakeModels()
-        with tempfile.TemporaryDirectory() as tmpdir:
+        fake = FakeHttpQueries()
+        with tempfile.TemporaryDirectory() as tmpdir, self._patch_http(fake):
             db_path = Path(tmpdir) / "reconcile.sqlite3"
             connection = sqlite3.connect(db_path)
             connection.executescript(
@@ -417,7 +503,6 @@ class OdooReconcileCacheTests(unittest.TestCase):
 
             result = odoo_reconcile_cache.refresh_reconcile_cache(
                 full_cfg=self._config(),
-                models=fake,
                 now=datetime(2026, 7, 17, 10, 0, tzinfo=timezone.utc),
                 db_path=db_path,
             )
@@ -431,12 +516,11 @@ class OdooReconcileCacheTests(unittest.TestCase):
         self.assertEqual(len(push_state["tracking"]), 3)
 
     def test_changed_carrier_scope_forces_full_rebuild(self):
-        fake = FakeModels()
-        with tempfile.TemporaryDirectory() as tmpdir:
+        fake = FakeHttpQueries()
+        with tempfile.TemporaryDirectory() as tmpdir, self._patch_http(fake):
             db_path = Path(tmpdir) / "reconcile.sqlite3"
             odoo_reconcile_cache.refresh_reconcile_cache(
                 full_cfg=self._config(),
-                models=fake,
                 force_full=True,
                 now=datetime(2026, 7, 17, 10, 0, tzinfo=timezone.utc),
                 db_path=db_path,
@@ -452,7 +536,6 @@ class OdooReconcileCacheTests(unittest.TestCase):
 
             result = odoo_reconcile_cache.refresh_reconcile_cache(
                 full_cfg=self._config(),
-                models=fake,
                 now=datetime(2026, 7, 17, 10, 10, tzinfo=timezone.utc),
                 db_path=db_path,
             )
@@ -461,12 +544,11 @@ class OdooReconcileCacheTests(unittest.TestCase):
             self.assertEqual(result["target_carrier_ids"], [24, 25, 26, 27])
 
     def test_changed_delivery_type_mapping_forces_full_rebuild(self):
-        fake = FakeModels()
-        with tempfile.TemporaryDirectory() as tmpdir:
+        fake = FakeHttpQueries()
+        with tempfile.TemporaryDirectory() as tmpdir, self._patch_http(fake):
             db_path = Path(tmpdir) / "reconcile.sqlite3"
             odoo_reconcile_cache.refresh_reconcile_cache(
                 full_cfg=self._config(),
-                models=fake,
                 force_full=True,
                 now=datetime(2026, 7, 17, 10, 0, tzinfo=timezone.utc),
                 db_path=db_path,
@@ -476,7 +558,6 @@ class OdooReconcileCacheTests(unittest.TestCase):
 
             result = odoo_reconcile_cache.refresh_reconcile_cache(
                 full_cfg=self._config(),
-                models=fake,
                 now=datetime(2026, 7, 17, 10, 10, tzinfo=timezone.utc),
                 db_path=db_path,
             )
@@ -486,6 +567,56 @@ class OdooReconcileCacheTests(unittest.TestCase):
         self.assertEqual(result["refresh_kind"], "full")
         self.assertEqual(by_id[101]["source_slug"], "cmc")
         self.assertEqual(by_id[102]["source_slug"], "emtc")
+
+    def test_environment_switch_forces_full_rebuild_and_rejects_other_env_cache(self):
+        fake = FakeHttpQueries()
+        production_config = self._config()
+        production_config["odoo"] = {
+            "active": "production",
+            "environments": {
+                **self._config()["odoo"]["environments"],
+                "production": {
+                    "base_url": "https://odoo.prod",
+                    "api_token": "prod-token",
+                    "app_key": "prod-key",
+                    "app_secret": "prod-secret",
+                },
+            },
+        }
+        with tempfile.TemporaryDirectory() as tmpdir, self._patch_http(fake):
+            db_path = Path(tmpdir) / "reconcile.sqlite3"
+            first = odoo_reconcile_cache.refresh_reconcile_cache(
+                full_cfg=self._config(),
+                force_full=True,
+                now=datetime(2026, 7, 17, 10, 0, tzinfo=timezone.utc),
+                db_path=db_path,
+            )
+            self.assertEqual(first["environment_signature"], "test|https://odoo.test")
+
+            mismatch = odoo_reconcile_cache.load_cached_push_resolution_state(
+                full_cfg=production_config, db_path=db_path
+            )
+            self.assertFalse(mismatch["available"])
+            self.assertTrue(mismatch.get("environment_mismatch"))
+            self.assertEqual(mismatch["tracking"], [])
+
+            switched = odoo_reconcile_cache.refresh_reconcile_cache(
+                full_cfg=production_config,
+                now=datetime(2026, 7, 17, 10, 10, tzinfo=timezone.utc),
+                db_path=db_path,
+            )
+            self.assertEqual(switched["refresh_kind"], "full")
+            self.assertEqual(switched["generation"], 2)
+            self.assertEqual(switched["environment_signature"], "production|https://odoo.prod")
+
+            snapshot = odoo_reconcile_cache.load_cached_push_resolution_state(
+                full_cfg=production_config, db_path=db_path
+            )
+            self.assertTrue(snapshot["available"])
+            self.assertEqual([row["id"] for row in snapshot["tracking"]], [201, 202, 203])
+
+            status = odoo_reconcile_cache.cache_status(full_cfg=production_config, db_path=db_path)
+            self.assertEqual(status["environment_signature"], "production|https://odoo.prod")
 
 
 if __name__ == "__main__":

@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 
 from clients.common.sync_integrity import exclusive_file_lock
-from webapp import odoo_push_history
+from odoo import push_history as odoo_push_history
 
 
 def _configure_history(root_value: str):

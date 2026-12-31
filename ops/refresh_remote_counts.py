@@ -16,7 +16,7 @@ if str(PROJECT_ROOT) not in sys.path:
 from clients.cmc_onedrive import probe as cmc_probe
 from clients.common.sync_integrity import load_manifest_entries, normalize_runtime_config, resolve_manifest_path
 from clients.emtc_gdrive import probe as gdrive_probe
-from webapp.remote_counts import write_remote_count_snapshot
+from core.remote_counts import write_remote_count_snapshot
 
 
 SOURCE_DEFS = (

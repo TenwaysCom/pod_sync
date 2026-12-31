@@ -44,10 +44,16 @@ class BurgerIngestTests(unittest.TestCase):
             "pod_sync": {"base_url": "https://pod.test"},
             "odoo": {
                 "enabled": odoo_enabled,
-                "url": "https://odoo.test",
-                "db": "db",
-                "uid": 1,
-                "api_key": "key",
+                "active": "test",
+                "environments": {
+                    "test": {
+                        "label": "测试",
+                        "base_url": "https://odoo.test",
+                        "api_token": "base-token",
+                        "app_key": "key",
+                        "app_secret": "secret",
+                    }
+                },
             },
             "burger_ingest": {
                 "enabled": True,
@@ -308,9 +314,7 @@ class BurgerIngestTests(unittest.TestCase):
             config = json.loads(config_path.read_text(encoding="utf-8"))
             config["burger_ingest"].update(
                 {
-                    "odoo_db": "feature-db",
-                    "odoo_uid": 42,
-                    "odoo_api_key": "feature-key",
+                    "odoo_api_token": "feature-token",
                 }
             )
             config_path.write_text(json.dumps(config), encoding="utf-8")
@@ -330,13 +334,13 @@ class BurgerIngestTests(unittest.TestCase):
                 result = self._ingest(config_path, root)
 
             base_cfg = json.loads(config_path.read_text(encoding="utf-8"))
-            self.assertEqual(seen["odoo"]["url"], "http://feature.test:18070")
-            self.assertEqual(seen["odoo"]["db"], "feature-db")
-            self.assertEqual(seen["odoo"]["uid"], 42)
-            self.assertEqual(seen["odoo"]["api_key"], "feature-key")
+            override_env = seen["odoo"]["environments"][seen["odoo"]["active"]]
+            self.assertEqual(override_env["base_url"], "http://feature.test:18070")
+            self.assertEqual(override_env["api_token"], "feature-token")
             self.assertFalse(seen["override_path"].exists())
-            self.assertEqual(base_cfg["odoo"]["url"], "https://odoo.test")
-            self.assertEqual(base_cfg["odoo"]["db"], "db")
+            base_env = base_cfg["odoo"]["environments"][base_cfg["odoo"]["active"]]
+            self.assertEqual(base_env["base_url"], "https://odoo.test")
+            self.assertEqual(base_env["api_token"], "base-token")
             self.assertEqual(
                 result["push"]["odoo_url"], "http://feature.test:18070"
             )
@@ -349,9 +353,10 @@ class BurgerIngestTests(unittest.TestCase):
 
             def fake_push(*, config_path, payload_path, incremental_pool=False):
                 seen["config_path"] = Path(config_path)
-                at_url = json.loads(Path(config_path).read_text(encoding="utf-8"))[
+                odoo_cfg = json.loads(Path(config_path).read_text(encoding="utf-8"))[
                     "odoo"
-                ]["url"]
+                ]
+                at_url = odoo_cfg["environments"][odoo_cfg["active"]]["base_url"]
                 seen["url"] = at_url
                 return _push_result()
 
@@ -383,59 +388,6 @@ class BurgerIngestTests(unittest.TestCase):
             self.assertEqual(entries[0]["request_id"], result["request_id"])
             self.assertEqual(entries[0]["push_status"], "created_tracking")
 
-
-class BurgerIngestRouteTests(unittest.TestCase):
-    def test_route_bypasses_console_auth_and_forwards_token(self):
-        os.environ.setdefault("POD_SYNC_DISABLE_SCHEDULER", "1")
-        from fastapi.testclient import TestClient
-
-        from webapp import app as app_module
-
-        with mock.patch.object(
-            app_module.burger_ingest,
-            "ingest_burger_pod",
-            return_value={"ok": True, "stored": True},
-        ) as handler, mock.patch.object(
-            app_module, "ENABLE_PASSWORD_LOGIN", True
-        ), mock.patch.object(
-            app_module, "AUTH_CONFIGURATION_ERROR", ""
-        ):
-            client = TestClient(app_module.app)
-            protected = client.get("/", follow_redirects=False)
-            response = client.post(
-                "/api/burger/pod",
-                json={"picking_name": "WBB2B/OUT/42899", "content_base64": PDF_BASE64},
-                headers={"X-Burger-Token": "burger-token"},
-            )
-
-        self.assertEqual(protected.status_code, 303)
-        self.assertEqual(response.status_code, 200)
-        self.assertEqual(
-            handler.call_args.kwargs["provided_token"], "burger-token"
-        )
-
-    def test_route_maps_ingest_errors_to_json(self):
-        os.environ.setdefault("POD_SYNC_DISABLE_SCHEDULER", "1")
-        from fastapi.testclient import TestClient
-
-        from webapp import app as app_module
-
-        with mock.patch.object(
-            app_module.burger_ingest,
-            "ingest_burger_pod",
-            side_effect=burger_ingest.BurgerIngestError(
-                "token invalid", status_code=401, error_code="INVALID_TOKEN"
-            ),
-        ):
-            client = TestClient(app_module.app)
-            response = client.post(
-                "/api/burger/pod",
-                json={"picking_name": "WBB2B/OUT/42899"},
-                headers={"X-Burger-Token": "wrong"},
-            )
-
-        self.assertEqual(response.status_code, 401)
-        self.assertEqual(response.json()["error_code"], "INVALID_TOKEN")
 
 
 if __name__ == "__main__":

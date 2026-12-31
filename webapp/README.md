@@ -1,34 +1,25 @@
-# Web Console
+# webapp
 
-`webapp/` 提供一个基于 FastAPI 的管理界面，用来把当前 CLI 操作收进网页里。
+FastAPI 入口、文件访问与 Odoo 平台基础设施。新控制台业务接口实现在 `console/`，前端源码在 `frontend/`。
 
-## 当前能力
+## 模块
 
-- 页面触发 `CMC OneDrive` 同步
-- 页面触发 `EMTC Google Drive` 同步
-- 页面触发 `Westerman API` 查询 / 下载
-- 页面触发完整性校验和状态检查
-- 页面触发 `Phase 1A`
-- 查看最近任务、命令、日志
-- 直接内嵌查看最新 `Phase 1A dashboard`
+- `app.py`：应用入口。提供控制台接口（`/api/*`）、前端静态文件（`frontend/dist`）和 `/storage/files/{relative_path:path}` 文件访问。
+- `pipeline_runner.py`：三家来源的下载编排（Westerman、CMC、EMTC），由 `console/sync_service.py` 调用。
+- `odoo_push.py`：Odoo 平台 HTTP 查询/回写、`get_local_file_url()` 生成 `/storage/files/...` 链接、增量推送池对接。
+- `odoo_push_pool.py`：增量推送池（`runtime/odoo_push/push_pool.sqlite3`）。
+- `odoo_reconcile_cache.py`：Odoo 对账缓存（`runtime/odoo_reconcile/odoo_reconcile.sqlite3`）。
+- `odoo_platform.py`：平台 HTTP 签名查询与回写客户端。
+- `odoo_push_history.py`：推送历史（`runtime/odoo_push/history.json`）。
+- `burger_ingest.py` / `burger_parse.py`：Burger 上传入口及解析。
+- `signed_urls.py` / `file_browser.py`：storage 相对路径签名与安全文件解析。
+- `odoo_pull.py`：旧的 Odoo POD 索引读写，仍被单条推送成功后的索引更新引用；新主链对账不依赖它。
+- `remote_counts.py`：远端文件数量统计。
+- `actions.py`：共享路径与默认配置常量。
 
-## 启动
+## 边界与约束
 
-```bash
-export POD_SYNC_ADMIN_PASSWORD='CHANGE_ME'
-export POD_SYNC_SECRET_KEY='CHANGE_ME_RANDOM_32_BYTES'
-python3 -m uvicorn webapp.app:app --host 0.0.0.0 --port 8080
-```
-
-然后打开：
-
-- `http://127.0.0.1:8080`
-
-## 设计边界
-
-- 页面只允许白名单操作，不允许执行任意 shell 命令
-- 任务状态存文件，位置在 `runtime/jobs/`
-- 不引入数据库
-- 不改写现有同步核心逻辑，仍然复用现有 CLI 入口
-- 后台 POST 操作要求登录和 CSRF 校验
-- `/storage/files/...` 在未配置有效 `pod_sync.file_url_secret` 时公开可读；配置有效 secret 后要求登录态或签名链接访问
+- 不要改变 `/storage/files/{relative_path:path}` 的路由、签名算法与 `storage/pod/` 路径布局，历史 Odoo 链接依赖它们（详见根目录 `AGENTS.md` 的“历史数据契约”）。
+- 当前无登录认证；`/api/burger/ingest` 由 `burger_ingest.py` 校验自己的 token。
+- 启动方式、配置、测试命令见根目录 `README.md`。
+- 旧 Jinja 页面、旧任务/调度/报表模块已于 2026-12 删除，不要再引用。

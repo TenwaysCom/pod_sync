@@ -17,6 +17,9 @@ phase1a/scope/odoo_scope.json
 # Runtime/generated artifacts
 storage/pod/*
 !storage/pod/.gitkeep
+!storage/pod/UK CMC/
+storage/pod/UK CMC/*
+!storage/pod/UK CMC/.gitkeep
 
 frontend/node_modules/
 frontend/dist/

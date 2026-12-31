@@ -42,16 +42,13 @@
     "api_key_prefix": "Bearer",
     "order_info_path": "/get_order_info",
     "download_document_path": "/download_document",
-    "pod_document_types": ["POD"],
+    "pod_document_types": [
+      "POD"
+    ],
     "document_timezone": "Europe/Amsterdam",
     "warehouse": "Westerman",
     "proxy_url": "",
     "carrier_delivery_type": "westman",
-    "candidate_states": ["waiting", "assigned", "done"],
-    "candidate_wms_statuses": ["sent", "partial_ref_back", "ref_back", "pod"],
-    "candidate_lookback_days": 180,
-    "candidate_page_size": 500,
-    "candidate_scan_limit": 5000,
     "candidate_refresh_max_age_hours": 48,
     "pool_path": "./runtime/westerman/pod_pull_pool.sqlite3",
     "pool_batch_limit": 100,
@@ -69,13 +66,19 @@
     "enabled": true,
     "warehouse": "Burger",
     "odoo_url": "",
-    "odoo_db": "",
-    "odoo_uid": "",
-    "odoo_api_key": "",
+    "odoo_api_token": "",
     "phase1a_enabled": false,
     "api_token": "PASTE_BURGER_API_TOKEN",
     "max_upload_bytes": 52428800,
-    "allowed_extensions": [".pdf", ".png", ".jpg", ".jpeg", ".tif", ".tiff", ".webp"],
+    "allowed_extensions": [
+      ".pdf",
+      ".png",
+      ".jpg",
+      ".jpeg",
+      ".tif",
+      ".tiff",
+      ".webp"
+    ],
     "push_immediately": true
   },
   "burger_api": {
@@ -86,20 +89,27 @@
   },
   "odoo": {
     "enabled": false,
-    "read_backend": "xmlrpc",
-    "url": "https://tenways.odoo.com",
-    "db": "adriegrip-tenways-main-4224690",
-    "uid": 9,
-    "api_key": "PASTE_ODOO_API_KEY",
-    "push_model": "stock.picking",
-    "push_field": "x_studio_pod_link",
-    "picking_name_field": "name",
-    "tracking_number_field": "carrier_tracking_ref",
-    "timeout_seconds": 30
+    "active": "test",
+    "environments": {
+      "test": {
+        "label": "测试",
+        "base_url": "http://feature_pod_systerm_code_1216.odoo.tenways.it:18070",
+        "api_token": "",
+        "app_key": "",
+        "app_secret": ""
+      },
+      "production": {
+        "label": "正式",
+        "base_url": "https://tenways.odoo.com",
+        "api_token": "",
+        "app_key": "",
+        "app_secret": ""
+      }
+    },
+    "timeout_seconds": 90
   },
   "odoo_reconcile": {
     "cache_path": "./runtime/odoo_reconcile/odoo_reconcile.sqlite3",
-    "page_size": 2000,
     "incremental_overlap_seconds": 300,
     "full_refresh_interval_hours": 168,
     "source_delivery_types": {
@@ -118,5 +128,16 @@
     "completed_audit_hours": 168,
     "retry_base_seconds": 900,
     "retry_max_seconds": 86400
+  },
+  "uk_cmc_onedrive": {
+    "enabled": false,
+    "warehouse": "UK-CMC",
+    "tenant_id": "common",
+    "client_id": "",
+    "client_secret": "",
+    "refresh_token": "",
+    "drive_id": "",
+    "root_path": "/UK-CMC/POD",
+    "timeout_seconds": 30
   }
 }

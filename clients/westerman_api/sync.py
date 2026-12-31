@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
-"""Refresh and process the durable Westerman POD pull pool."""
+"""历史 Westerman 拉取。流水线最先跑这一步，仍由 Odoo 候选和本地池驱动。
+
+Refresh and process the durable Westerman POD pull pool.
+"""
 
 from __future__ import annotations
 

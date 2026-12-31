@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+"""历史 CMC OneDrive 下载。流水线的 cmc_sync 步骤仍调用本脚本。"""
+
 import argparse
 import base64
 import concurrent.futures

@@ -1,5 +1,4 @@
 import json
-import re
 import sqlite3
 import sys
 import tempfile
@@ -1023,26 +1022,7 @@ class Phase1APipelineTests(unittest.TestCase):
 
             unmatched_report = json.loads((tmp / "out" / "pod_backfill_unmatched_report.json").read_text(encoding="utf-8"))
             self.assertEqual(unmatched_report[0]["reason_code"], "NO_PICKING_FOUND")
-            dashboard_data = json.loads((tmp / "out" / "phase1a_dashboard_data.json").read_text(encoding="utf-8"))
-            dashboard_html = (tmp / "out" / "phase1a_dashboard.html").read_text(encoding="utf-8")
-            self.assertEqual(dashboard_data["run_name"], summary["run_name"])
-            self.assertEqual(dashboard_data["totals"]["matched_documents"], 2)
-            self.assertEqual(dashboard_data["totals"]["unmatched_documents"], 1)
-            self.assertIn("Phase 1A 巡检看板", dashboard_html)
-            self.assertIn("job-test-1", dashboard_html)
-            self.assertIn('id="pageSizeSelect"', dashboard_html)
-            self.assertIn('id="documentPrevPage"', dashboard_html)
-            self.assertIn('id="documentNextPage"', dashboard_html)
-            self.assertIn('id="documentTableMeta"', dashboard_html)
-            self.assertIn("/phase1a/runs/${encodeURIComponent(payload.run_name)}/artifacts/${encodeURIComponent(item.key)}", dashboard_html)
-            embedded = re.search(
-                r'<script id="dashboard-data" type="application/json">(.*?)</script>',
-                dashboard_html,
-                re.S,
-            )
-            self.assertIsNotNone(embedded)
-            embedded_payload = json.loads(embedded.group(1))
-            self.assertEqual(embedded_payload["job_id"], "job-test-1")
+            self.assertNotIn("dashboard_html", summary["artifacts"])
 
     def test_run_phase1a_parse_only_outputs_ready_payload_without_scope(self):
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -1147,11 +1127,7 @@ class Phase1APipelineTests(unittest.TestCase):
             self.assertEqual(ready_report[0]["status"], "ready")
             review_report = json.loads((tmp / "out" / "pod_backfill_unmatched_report.json").read_text(encoding="utf-8"))
             self.assertEqual(review_report[0]["reason_code"], "NO_IDENTIFIER_FOUND")
-            dashboard_data = json.loads((tmp / "out" / "phase1a_dashboard_data.json").read_text(encoding="utf-8"))
-            self.assertEqual(dashboard_data["run_name"], summary["run_name"])
-            self.assertEqual(dashboard_data["processing_mode"], "parse_only")
-            self.assertEqual(dashboard_data["totals"]["matched_documents"], 2)
-            self.assertEqual(dashboard_data["totals"]["unmatched_documents"], 1)
+            self.assertTrue((tmp / "out" / "phase1a_summary.json").is_file())
 
     def test_match_key_uses_actual_selected_candidate(self):
         with tempfile.TemporaryDirectory() as tmpdir:

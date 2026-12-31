@@ -34,11 +34,7 @@ from clients.common.sync_integrity import (
 )
 
 # Re-use authentication and traversal from existing probes
-from clients.emtc_gdrive.probe import (
-    load_config as gdrive_load_config,
-    get_headers as gdrive_get_headers,
-    iter_items as gdrive_iter_items,
-)
+from clients.emtc_gdrive import probe as gdrive_probe
 from clients.cmc_onedrive.probe import (
     load_config as onedrive_load_config,
     iter_all_items as onedrive_iter_all_items,
@@ -64,13 +60,18 @@ def resolve_source_cfg(full_cfg, source_name):
 
 
 def count_remote_gdrive(config_path):
-    full_cfg, cfg, _download_cfg = gdrive_load_config(config_path)
+    full_cfg, cfg, _download_cfg = gdrive_probe.load_config(config_path)
     timeout = int(cfg.get("timeout_seconds", 30))
     count = 0
     total_size = 0
-    with requests.Session() as session:
-        headers = gdrive_get_headers(session, cfg, timeout, full_cfg=full_cfg, config_path=config_path)
-        for item in gdrive_iter_items(
+    with requests.Session() as raw_session:
+        session = gdrive_probe.RefreshingGDriveSession(
+            raw_session, cfg, timeout, full_cfg, config_path
+        )
+        headers = session.prepare_headers(
+            force_refresh=gdrive_probe.has_refresh_flow(cfg)
+        )
+        for item in gdrive_probe.iter_items(
             session, cfg, headers, timeout, recursive=True, max_items=None, emit=False
         ):
             if not item.get("is_folder"):

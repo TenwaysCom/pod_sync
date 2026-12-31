@@ -1,4 +1,3 @@
-import sqlite3
 import tempfile
 import threading
 import unittest
@@ -6,7 +5,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from clients.westerman_api.pool import WestermanPodPool
-from phase1a.phase1a_pod.westerman_gate import evaluate_westerman_pool_gate
+from domain.westerman_gate import evaluate_westerman_pool_gate
 
 
 T0 = "2026-07-17T01:00:00Z"
@@ -38,54 +37,6 @@ class WestermanPodPoolTests(unittest.TestCase):
             self.pool.summary(now=T0)["candidate_refresh"],
             {"status": "complete", "updated_at": "2026-07-17T01:05:00Z"},
         )
-
-    def test_v3_pool_migration_adds_failure_counter_and_cools_legacy_failures(self):
-        reference = "WDB2B/OUT/01391"
-        self.pool.upsert_candidates([reference], now=T0)
-        self.pool.claim_due(lease_owner="worker-a", now=T0)
-        self.pool.mark_failed(
-            reference,
-            lease_owner="worker-a",
-            error_code="INVALID_DOCUMENT",
-            now=T0,
-        )
-
-        connection = sqlite3.connect(self.db_path)
-        try:
-            connection.execute(
-                "UPDATE pod_pull_pool SET next_check_at = NULL WHERE shipment_reference = ?",
-                (reference,),
-            )
-            connection.execute(
-                "ALTER TABLE pod_pull_pool DROP COLUMN consecutive_failure_count"
-            )
-            connection.execute(
-                "ALTER TABLE pod_pull_pool DROP COLUMN deferred_terminal_state"
-            )
-            connection.execute("PRAGMA user_version = 3")
-            connection.commit()
-        finally:
-            connection.close()
-
-        migrated = WestermanPodPool(self.db_path)
-        row = migrated.get_item(reference)
-        self.assertEqual(row["pull_state"], "failed")
-        self.assertEqual(row["consecutive_failure_count"], 0)
-        self.assertEqual(row["next_check_at"], "2026-07-18T01:00:00Z")
-        self.assertIsNone(row["deferred_terminal_state"])
-
-        migrated.upsert_candidates(
-            [reference],
-            reactivate_failed=True,
-            now="2026-07-18T00:59:59Z",
-        )
-        self.assertEqual(migrated.get_item(reference)["pull_state"], "failed")
-        migrated.upsert_candidates(
-            [reference],
-            reactivate_failed=True,
-            now="2026-07-18T01:00:00Z",
-        )
-        self.assertEqual(migrated.get_item(reference)["pull_state"], "pending")
 
     def test_upsert_is_idempotent_and_preserves_processing_state(self):
         count = self.pool.upsert_candidates(

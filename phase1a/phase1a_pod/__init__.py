@@ -1,1 +1,1 @@
-"""POD Phase 1A backend helpers."""
+"""历史识别包。新控制台仍用它从文件名解析出库单号或运单号，并生成推送 payload。"""

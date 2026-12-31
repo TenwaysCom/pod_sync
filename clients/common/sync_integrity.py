@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+"""历史下载完整性。manifest、sha256 和文件锁仍是增量同步的依据，避免重复下载。"""
+
 import fcntl
 import hashlib
 import json

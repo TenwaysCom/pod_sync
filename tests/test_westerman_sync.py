@@ -13,7 +13,7 @@ if str(PROJECT_ROOT) not in sys.path:
 
 from clients.westerman_api import probe, sync
 from clients.westerman_api.pool import WestermanPodPool
-from phase1a.phase1a_pod.westerman_gate import evaluate_westerman_pool_gate
+from domain.westerman_gate import evaluate_westerman_pool_gate
 
 
 class WestermanBatchSyncTests(unittest.TestCase):

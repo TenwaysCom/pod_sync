@@ -10,7 +10,7 @@
 | CMC | Microsoft Graph REST（OneDrive） | `clients/cmc_onedrive/probe.py` | `RefreshingGraphSession`、`iter_collection`、`download_file` |
 | EMTC | Google Drive API v3 | `clients/emtc_gdrive/probe.py` | `RefreshingGDriveSession`、`iter_items`、`get_download_request` |
 | Westerman | Indicium HTTP API（另有 generic 兼容模式） | `clients/westerman_api/probe.py` | `_indicium_headers`、`_run_indicium`、`_parse_indicium_response` |
-| Westerman 候选 | Odoo XML-RPC | `clients/westerman_api/candidates.py` | `_read_candidate_pickings` |
+| Westerman 候选 | Odoo 平台 HTTP（QueryDeluxe Query） | `clients/westerman_api/candidates.py` | `webapp.odoo_platform.fetch_westerman_candidates` |
 
 数据流：
 
@@ -245,26 +245,14 @@ CMC/EMTC：列目录 → 逐文件下载 → storage/pod/{来源}/… + _integri
 
 ---
 
-## 4. Odoo 候选查询（XML-RPC，Westerman 池的数据来源）
+## 4. Odoo 候选查询（平台 QueryDeluxe，Westerman 池的数据来源）
 
-代码：`clients/westerman_api/candidates.py`，走 `POST {odoo.url}/xmlrpc/2/object` 的 `execute_kw`。
+代码：`clients/westerman_api/candidates.py`，通过 `webapp.odoo_platform.fetch_westerman_candidates()` 调用
+`POST {base_url}/api/querydeluxe/query`，查询键为 `pod_westerman_candidates`，按 `id_gt` 自动翻页。
 
-### 4.1 `stock.picking.search_read`（找需要拉 POD 的出库单）
-
-| 参数 | 值 |
-| --- | --- |
-| domain | `picking_type_id.code = outgoing`、`carrier_id.delivery_type = {carrier_delivery_type}`（默认 `westman`）、`state in {candidate_states}`、`wms_status in {candidate_wms_statuses}`、`create_date >= now - candidate_lookback_days` |
-| fields | `id, name, state, wms_status, create_date, write_date, carrier_tracking_ref` |
-| kwargs | `offset`、`limit`（`candidate_page_size`，默认 500）、`order = create_date desc, id desc` |
-
-响应：上述字段的行数组；分页直到取满 `candidate_scan_limit`（默认 5000）。
-
-### 4.2 `stock.tracking.search_read`（过滤已推送过 POD 的单据）
-
-| 参数 | 值 |
-| --- | --- |
-| domain | `[("picking_id", "in", <chunk>), ("pod_link", "!=", False)]` |
-| fields | `picking_id`，`limit = len(chunk) * 10` |
+- 固定范围由 Odoo 服务端控制：`outgoing`、`delivery_type = westman`、`state ∈ {waiting, assigned, done}`、`wms_status ∈ {sent, partial_ref_back, ref_back, pod}`、近 180 天。
+- 调用方通过 `params.has_pod` 过滤是否已有 POD；服务端返回行包含 `id`、`name`、`state`、`wms_status`、`carrier_tracking_ref`、`has_pod_link` 等字段。
+- `candidates.py` 将 `has_pod_link` 为真的行放入 `completed_references`，其余放入待拉取 `candidates`；配置 `westerman_api.enabled` 不为 `true` 时直接跳过候选查询。
 
 ---
 
@@ -277,7 +265,7 @@ CMC/EMTC：列目录 → 逐文件下载 → storage/pod/{来源}/… + _integri
 | | `warehouse` / `timeout_seconds` | 落盘目录名 / 请求超时 |
 | `emtc_gdrive` | `access_token` / `client_id` / `client_secret` / `refresh_token` | 认证 |
 | | `folder_id` / `shared_drive_id` / `warehouse` / `timeout_seconds` | 列举范围与超时 |
-| `westerman_api` | `api_mode` / `base_url` / `order_info_path` / `download_document_path` | Indicium 接口 |
+| `westerman_api` | `enabled` / `api_mode` / `base_url` / `order_info_path` / `download_document_path` | 候选开关与 Indicium 接口 |
 | | `api_key` / `api_key_header` / `api_key_prefix` / `proxy_url` | 认证与代理 |
 | | `pod_document_types` / `document_timezone` | POD 判定与时间戳时区 |
 | | `http_method` / `lookup_path` / `tracking_param_name` / `base64_content_field` / `download_url_field` / `file_name_field` | generic 模式 |

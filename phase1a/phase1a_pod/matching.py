@@ -1,15 +1,18 @@
+"""历史匹配规则。parse_only 不查 Odoo；scope_match 才和 Odoo scope 做唯一匹配。"""
+
 import json
+import sys
 from collections import defaultdict
 from dataclasses import dataclass
-from datetime import datetime, timezone
 from pathlib import Path
 
-from .io_utils import read_csv, read_json, read_jsonl
-from .parsing import normalize_picking_name, normalize_tracking, parse_bool
+_REPO_ROOT = Path(__file__).resolve().parents[2]
+if str(_REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(_REPO_ROOT))
 
-
-def utc_now():
-    return datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
+from core.io_utils import read_csv, read_json, read_jsonl
+from core.time import utc_now
+from domain.parsing import normalize_picking_name, normalize_tracking, parse_bool
 
 
 def split_tracking_numbers(value):

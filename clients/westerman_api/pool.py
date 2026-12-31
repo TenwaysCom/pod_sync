@@ -1,4 +1,6 @@
-"""Durable work queue for Westerman POD polling.
+"""历史 Westerman 拉取池。下载和门禁都按这张表决定哪些出库单可以写 POD。
+
+Durable work queue for Westerman POD polling.
 
 The queue intentionally stores only operational identifiers and state.  API
 tokens, response bodies, and exception messages must not be persisted here.

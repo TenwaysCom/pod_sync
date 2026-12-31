@@ -1,3 +1,8 @@
+"""历史 Burger 收文件接口。POST /api/burger/pod 仍按出库单号落盘并推送。
+
+解析只走 clients/common/burger_parse.py，不和 CMC、EMTC、Westerman 共用文件名规则。
+"""
+
 from __future__ import annotations
 
 import base64
@@ -19,14 +24,14 @@ from clients.common.sync_integrity import (
     resolve_manifest_path,
     utc_now,
 )
-from phase1a.phase1a_pod.parsing import normalize_picking_name, normalize_tracking
-from phase1a.phase1a_pod.pipeline import build_payload_item_for_record
-from webapp.actions import (
+from clients.common.identifiers import normalize_picking_name, normalize_tracking
+from domain.identification import build_payload_item_for_record
+from core.paths import (
     DEFAULT_SYNC_CONFIG_REL,
     resolve_project_path,
     resolve_storage_dir,
 )
-from webapp.odoo_push import push_payload
+from odoo.push import push_payload
 
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
@@ -123,30 +128,18 @@ def _settings(full_cfg: dict) -> dict:
             status_code=503,
             error_code="INVALID_CONFIG",
         )
-    raw_uid = section.get("odoo_uid")
-    odoo_uid = None
-    if raw_uid not in (None, ""):
-        try:
-            odoo_uid = int(raw_uid)
-        except (TypeError, ValueError) as exc:
-            raise BurgerIngestError(
-                "burger_ingest.odoo_uid 必须是整数",
-                status_code=503,
-                error_code="INVALID_CONFIG",
-            ) from exc
+    odoo_api_token = str(
+        os.environ.get("POD_SYNC_BURGER_ODOO_API_TOKEN")
+        or section.get("odoo_api_token")
+        or ""
+    ).strip()
     return {
         "enabled": section.get("enabled", True) is True,
         "warehouse": warehouse,
         "odoo_url": odoo_url,
         "odoo_overrides": {
-            "url": odoo_url,
-            "db": str(section.get("odoo_db") or "").strip(),
-            "uid": odoo_uid,
-            "api_key": str(
-                os.environ.get("POD_SYNC_BURGER_ODOO_API_KEY")
-                or section.get("odoo_api_key")
-                or ""
-            ).strip(),
+            "base_url": odoo_url,
+            "api_token": odoo_api_token,
         },
         "api_token": str(section.get("api_token") or "").strip(),
         "max_upload_bytes": _bounded_positive_int(
@@ -389,7 +382,8 @@ def _push_item(
     )
 
     # A per-source Odoo endpoint keeps a feature-branch pilot isolated from the
-    # production database without changing CMC/EMTC/Westerman routing.
+    # production database without changing CMC/EMTC/Westerman routing. Under
+    # the HTTP platform API only the base URL and pod.api_token are overridden.
     overrides = {
         key: value
         for key, value in (odoo_overrides or {}).items()
@@ -402,7 +396,20 @@ def _push_item(
         odoo_section = override_cfg.get("odoo")
         if not isinstance(odoo_section, dict):
             odoo_section = {}
-        odoo_section.update(overrides)
+        environments = odoo_section.get("environments")
+        if not isinstance(environments, dict):
+            environments = {}
+            odoo_section["environments"] = environments
+        active_name = str(odoo_section.get("active") or "test")
+        if active_name not in {"test", "production"}:
+            active_name = "test"
+        env = environments.get(active_name)
+        if not isinstance(env, dict):
+            env = {"label": "测试" if active_name == "test" else "正式"}
+            environments[active_name] = env
+        for key in ("base_url", "api_token"):
+            if overrides.get(key):
+                env[key] = overrides[key]
         override_cfg["odoo"] = odoo_section
         override_dir = runtime_dir / "push_config"
         override_dir.mkdir(parents=True, exist_ok=True)
@@ -426,10 +433,10 @@ def _push_item(
             "error": f"{type(exc).__name__}: {exc}",
             "retryable": True,
             "payload_path": str(payload_path),
-            "odoo_url": overrides.get("url"),
+            "odoo_url": overrides.get("base_url"),
         }
     finally:
-        # The override copy carries the API key; never leave it behind.
+        # The override copy carries the API token; never leave it behind.
         if override_path is not None:
             try:
                 override_path.unlink()
@@ -437,7 +444,7 @@ def _push_item(
                 pass
 
     summary = _summarize_push_result(result, payload_path)
-    summary["odoo_url"] = overrides.get("url")
+    summary["odoo_url"] = overrides.get("base_url")
     return summary
 
 

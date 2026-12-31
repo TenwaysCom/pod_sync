@@ -1,3 +1,5 @@
+"""历史命令行入口，只负责读配置并调用 run_phase1a。"""
+
 import argparse
 import json
 

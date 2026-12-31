@@ -1,78 +1,17 @@
-# Phase 1A
+# Phase 1A（旧独立识别 CLI）
 
-这个目录负责 POD 识别的 POD 侧处理：
+Phase 1A 曾是同步流水线的识别步骤。**当前控制台主链不再调用它**：共享的识别、payload 构造和 Westerman 门禁已经迁入 `domain/` 与 `core/`，控制台推送直接读取 `config.local.json` 的 manifest 并在临时目录生成 payload。
 
-- 读取 manifest JSONL
-- 解析 `picking_name / tracking_number`
-- 生成 `可推送 / 待处理 report`
-- 生成给 Odoo webhook 的 payload
-- 生成巡检 dashboard
+- 实际共享实现：`domain/identification.py`、`domain/parsing.py`、`domain/westerman_gate.py`、`core/io_utils.py`、`core/time.py`
+- `phase1a_pod/pipeline.py` 仅保留旧报告 CLI（`run_phase1a`）并重导出 `domain` 函数用于兼容旧测试与调用
+- `phase1a_pod/parsing.py`、`phase1a_pod/matching.py` 为旧导入路径兼容层
 
-## 目录
+文件名规则不在这个包里：
 
-- `run_phase1a.py`
-  - 入口脚本
-- `phase1a_pod/`
-  - 核心逻辑
-- `examples/`
-  - 示例配置、样例 manifest、样例 Odoo scope
-- `docs/`
-  - 部署文档和运行文档
-- `tests/`
-  - Phase 1A 测试
+- CMC：`clients/cmc_onedrive/parse.py`
+- EMTC：`clients/emtc_gdrive/parse.py`
+- Westerman：`clients/westerman_api/parse.py`
+- Burger：`clients/common/burger_parse.py`
+- UK CMC：`clients/uk_cmc_onedrive/parse.py`（尚未接通，不复用 CMC 规则）
 
-## 配置模式
-
-当前支持两种输入方式：
-
-1. 手工指定 manifest
-2. 直接复用同步层配置自动推导 manifest
-
-### 1. 手工指定 manifest
-
-```bash
-cd phase1a
-python3 run_phase1a.py --config examples/phase1a_config.example.json
-```
-
-默认示例配置走 `parse_only` 模式：
-
-- 不要求提供 `Odoo Scope`
-- 只负责提取 `CMC` 出库单号 / `EMTC` tracking number
-- 生成清洗后的 payload 直接交给 Odoo
-
-### 2. 复用同步层配置
-
-先在仓库根目录准备：
-
-```bash
-cp config.example.json config.local.json
-```
-
-然后运行：
-
-```bash
-cd phase1a
-python3 run_phase1a.py --config examples/phase1a_from_sync.example.json
-```
-
-## 关键输出
-
-每次运行都会生成：
-
-- `parsed_documents.json`
-- `pod_backfill_matched_report.csv`
-- `pod_backfill_unmatched_report.csv`
-- `odoo_backfill_payload.json`
-- `phase1a_summary.json`
-- `phase1a_dashboard.html`
-
-巡检入口：
-
-- `out/<run_name>/phase1a_dashboard.html`
-
-说明：
-
-- 当前默认把 `pod_backfill_matched_report.*` 视为“可推送报告”
-- 当前默认把 `pod_backfill_unmatched_report.*` 视为“待处理报告”
-- 如果后续恢复 `Odoo Scope`，也仍然可以切回 `scope_match` 模式
+`examples/phase1a_from_sync.example.json` 仅供旧 CLI 使用。新控制台不再读取该示例配置，也不再向 `phase1a/out/` 持续写入约 157MB 的全量 `odoo_backfill_payload.json`（`console/push_payload.py` 使用临时目录并在推送后清理）。`phase1a/out/` 中已有文件是历史遗留产物，可按需人工清理，不影响历史日志与 Odoo 历史链接。

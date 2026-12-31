@@ -10,8 +10,8 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-from webapp import odoo_pull
-from webapp.odoo_pull import ExistingPodIndex
+from odoo import pull as odoo_pull
+from odoo.pull import ExistingPodIndex
 
 
 class ExistingPodIndexTests(unittest.TestCase):
@@ -111,7 +111,7 @@ class IndexGenerationTests(unittest.TestCase):
                 mock.patch.object(odoo_pull, "INDEX_LOCK_FILE", lock_path),
             ):
                 legacy = ExistingPodIndex()
-                legacy.requested_backend = "xmlrpc"
+                legacy.requested_backend = "querydeluxe"
                 legacy.cache_generation = 40
                 legacy.generation_id = "legacy-40"
                 legacy.coverage_status = "complete"
@@ -119,7 +119,7 @@ class IndexGenerationTests(unittest.TestCase):
                 odoo_pull.save_index(legacy)
 
                 rebuilt = ExistingPodIndex()
-                rebuilt.requested_backend = "xmlrpc"
+                rebuilt.requested_backend = "querydeluxe"
                 rebuilt.cache_epoch = "20260807T010000000000Z-new"
                 rebuilt.cache_generation = 1
                 rebuilt.generation_id = "rebuilt-1"
@@ -146,7 +146,7 @@ class IndexGenerationTests(unittest.TestCase):
                 mock.patch.object(odoo_pull, "INDEX_LOCK_FILE", lock_path),
             ):
                 newer = ExistingPodIndex()
-                newer.requested_backend = "xmlrpc"
+                newer.requested_backend = "querydeluxe"
                 newer.cache_epoch = "20260807T020000000000Z-newer"
                 newer.cache_generation = 1
                 newer.generation_id = "newer-1"
@@ -154,7 +154,7 @@ class IndexGenerationTests(unittest.TestCase):
                 odoo_pull.save_index(newer)
 
                 older = ExistingPodIndex()
-                older.requested_backend = "xmlrpc"
+                older.requested_backend = "querydeluxe"
                 older.cache_epoch = "20260807T010000000000Z-older"
                 older.cache_generation = 99
                 older.generation_id = "older-99"
@@ -407,7 +407,7 @@ class IndexGenerationTests(unittest.TestCase):
                 mock.patch.object(odoo_pull, "INDEX_LOCK_FILE", lock_path),
             ):
                 pending = ExistingPodIndex()
-                pending.requested_backend = "xmlrpc"
+                pending.requested_backend = "querydeluxe"
                 pending.cache_generation = 5
                 pending.generation_id = "local"
                 pending.coverage_status = "complete"
@@ -423,12 +423,12 @@ class IndexGenerationTests(unittest.TestCase):
                 )
 
                 confirmed = ExistingPodIndex()
-                confirmed.requested_backend = "xmlrpc"
+                confirmed.requested_backend = "querydeluxe"
                 confirmed.cache_generation = 6
                 confirmed.generation_id = "cache-6"
                 confirmed.coverage_status = "complete"
                 confirmed.add_row(
-                    "TN-2", "OUT/2", "https://pod.test/2.pdf", "xmlrpc"
+                    "TN-2", "OUT/2", "https://pod.test/2.pdf", "querydeluxe"
                 )
                 saved = odoo_pull._commit_index_generation(
                     confirmed,

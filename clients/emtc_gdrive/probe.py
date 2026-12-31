@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+"""历史 EMTC Google Drive 下载。流水线的 emtc_sync 步骤仍调用本脚本。"""
+
 import argparse
 import concurrent.futures
 import json

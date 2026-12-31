@@ -6,8 +6,8 @@ cd "$ROOT"
 
 PYTHON_BIN="${PYTHON_BIN:-python3}"
 VENV_DIR="${VENV_DIR:-$ROOT/venv}"
-HOST="${HOST:-127.0.0.1}"
-PORT="${PORT:-8123}"
+HOST="${HOST:-0.0.0.0}"
+PORT="${PORT:-5176}"
 REQUIREMENTS_FILE="$ROOT/requirements.lock"
 
 if [[ ! -f "$REQUIREMENTS_FILE" ]]; then
@@ -54,33 +54,14 @@ if [[ -z "${POD_SYNC_SECRET_KEY:-}" ]]; then
   export POD_SYNC_SECRET_KEY="$(<"$SECRET_FILE")"
 fi
 
-CONFIG_HAS_ADMIN="$("$VENV_PYTHON" - <<'PY'
-import json
-from pathlib import Path
+if ! "$VENV_PYTHON" -c 'import psycopg' >/dev/null 2>&1; then
+  echo "[start] Installing PostgreSQL driver"
+  "$VENV_PIP" install 'psycopg[binary]>=3.2'
+fi
 
-path = Path("config.local.json")
-try:
-    cfg = json.loads(path.read_text(encoding="utf-8"))
-except Exception:
-    print("0")
-else:
-    print("1" if cfg.get("admin_password") else "0")
-PY
-)"
-
-if [[ -z "${POD_SYNC_ADMIN_PASSWORD:-}" && "$CONFIG_HAS_ADMIN" != "1" ]]; then
-  if [[ -t 0 ]]; then
-    read -r -s -p "Set admin password for this run: " POD_SYNC_ADMIN_PASSWORD
-    echo
-    if [[ -z "$POD_SYNC_ADMIN_PASSWORD" ]]; then
-      echo "[start] Admin password cannot be empty." >&2
-      exit 1
-    fi
-    export POD_SYNC_ADMIN_PASSWORD
-  else
-    echo "[start] Missing admin password. Set POD_SYNC_ADMIN_PASSWORD or config.local.json admin_password." >&2
-    exit 1
-  fi
+if ! "$VENV_PYTHON" -c 'import requests' >/dev/null 2>&1; then
+  echo "[start] Installing HTTP client used by CMC, EMTC, and Westerman downloads"
+  "$VENV_PIP" install 'requests>=2.32.0'
 fi
 
 UVICORN_ARGS=(webapp.app:app --host "$HOST" --port "$PORT")
